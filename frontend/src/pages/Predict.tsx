@@ -11,27 +11,8 @@ import {
   fetchApiSamples,
   postPrediction,
   type ApiHealthResponse,
+  type PredictionResult,
 } from '../api'
-
-interface PredictionResult {
-  ensemble: {
-    probability: number
-    prediction: number
-    label: string
-    agreement: string
-    disease_votes: number
-    total_models: number
-    consensus_pct: number
-  }
-  models: Record<string, {
-    probability: number | null
-    prediction: number | null
-    label: string
-    available: boolean
-  }>
-  input_features: Record<string, unknown>
-  disclaimer: string
-}
 
 // Initial values match dataset medians/modes
 const DEFAULT_PATIENT = {
@@ -111,6 +92,7 @@ export default function Predict() {
   const [loading, setLoading] = useState(false)
   const [apiHealth, setApiHealth] = useState<ApiHealthResponse | null>(null)
   const [apiOnline, setApiOnline] = useState<boolean | null>(null)
+  const [healthError, setHealthError] = useState<string | null>(null)
   const [wakingUp, setWakingUp] = useState(false)
   const [wakeElapsed, setWakeElapsed] = useState(0)
   const [result, setResult] = useState<PredictionResult | null>(null)
@@ -126,11 +108,13 @@ export default function Predict() {
       const health = await checkApiHealth()
       setApiHealth(health)
       setApiOnline(true)
+      setHealthError(null)
       setWakingUp(false)
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current)
       if (pollTimerRef.current) clearInterval(pollTimerRef.current)
-    } catch {
+    } catch (err: unknown) {
       setApiOnline(false)
+      setHealthError(err instanceof Error ? err.message : 'Unable to reach /api/health')
     }
   }
 
@@ -150,7 +134,7 @@ export default function Predict() {
         clearInterval(pollTimerRef.current!)
         clearInterval(pollIntervalRef.current!)
         setWakingUp(false)
-        setErrorMsg('Predictor wake-up timed out after 90 seconds. Start local uvicorn or retry.')
+        setErrorMsg('Predictor wake-up timed out after 90 seconds. Start local API (`npm run dev` from repo root) or check deployment diagnostics.')
       }
     }, 1000)
 
@@ -160,12 +144,13 @@ export default function Predict() {
         if (health.status === 'healthy') {
           setApiHealth(health)
           setApiOnline(true)
+          setHealthError(null)
           setWakingUp(false)
           clearInterval(pollTimerRef.current!)
           clearInterval(pollIntervalRef.current!)
         }
-      } catch {
-        // Keep polling until ready or timeout
+      } catch (err: unknown) {
+        setHealthError(err instanceof Error ? err.message : 'Still waiting for API')
       }
     }, 3000)
   }
@@ -177,10 +162,14 @@ export default function Predict() {
         if (isMounted) {
           setApiHealth(health)
           setApiOnline(true)
+          setHealthError(null)
         }
       })
-      .catch(() => {
-        if (isMounted) setApiOnline(false)
+      .catch((err: unknown) => {
+        if (isMounted) {
+          setApiOnline(false)
+          setHealthError(err instanceof Error ? err.message : 'Unable to reach /api/health')
+        }
       })
     return () => {
       isMounted = false
@@ -230,10 +219,11 @@ export default function Predict() {
       const data = await fetchApiSamples(1)
       if (data.samples && data.samples.length > 0) {
         const { HeartDisease, ...features } = data.samples[0]
-        setForm(features)
-        setHeldOutPatient({ trueLabel: HeartDisease })
-        setCholZeroToggle(features.Cholesterol === 0)
-        await executePrediction(features)
+        // Cast sample fields to the expected form shape from the API test_samples.json
+        setForm(features as typeof DEFAULT_PATIENT)
+        setHeldOutPatient({ trueLabel: HeartDisease as number })
+        setCholZeroToggle((features.Cholesterol as number) === 0)
+        await executePrediction(features as typeof DEFAULT_PATIENT)
       }
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not fetch test-split patient')
@@ -299,9 +289,14 @@ export default function Predict() {
               </div>
               <div className="text-muted mt-0.5">
                 {wakingUp
-                  ? 'Polling /api/health every 3 seconds; free-tier containers spin up within ~30s.'
-                  : 'Start locally with `python api/train_models.py --skip-dnn` followed by `npm run api`, or wake a cold remote container.'}
+                  ? 'Polling /api/health every 3 seconds; cold starts can take 10–30s.'
+                  : 'Run `npm run dev` from the repository root (or `npm run api` + `npm run dev` in `frontend/`), or wake a cold remote container.'}
               </div>
+              {healthError && (
+                <div className="font-mono text-[11px] text-oxblood mt-1.5 break-all">
+                  Diagnostics: {healthError}
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-2 flex-shrink-0">
               <Button variant="secondary" size="sm" onClick={startHealthCheck}>

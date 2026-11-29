@@ -1,0 +1,12 @@
+{
+  "name": "heart-disease-classifier",
+  "private": true,
+  "scripts": {
+    "dev": "python scripts/dev.py",
+    "api": "python scripts/dev.py --api-only",
+    "frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "lint": "npm --prefix frontend run lint",
+    "smoke": "python scripts/smoke_test.py"
+  }
+}
