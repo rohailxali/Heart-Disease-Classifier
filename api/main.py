@@ -21,6 +21,11 @@ import numpy as np
 import joblib
 import sklearn
 
+try:
+    from .dnn_mlp import load_dnn_weights, predict_dnn
+except ImportError:
+    from dnn_mlp import load_dnn_weights, predict_dnn
+
 _HERE = Path(__file__).resolve().parent
 MODELS_DIR = _HERE / "models"
 SCHEMA_STATS_PATH = MODELS_DIR / "schema_stats.json"
@@ -109,11 +114,28 @@ class PatientInput(BaseModel):
 # Load models and samples on startup
 models: Dict[str, Any] = {}
 dnn_model = None
+dnn_weights = None
+dnn_biases = None
+dnn_runtime: Optional[str] = None
 dnn_pre = None
 test_samples: List[Dict[str, Any]] = []
 
+
+def _is_dnn_ready() -> bool:
+    return dnn_pre is not None and (
+        (dnn_weights is not None and dnn_biases is not None) or dnn_model is not None
+    )
+
+
+def _predict_dnn_probability(df: pd.DataFrame) -> float:
+    df_trans = dnn_pre.transform(df).astype("float32")
+    if dnn_weights is not None and dnn_biases is not None:
+        return float(predict_dnn(df_trans, dnn_weights, dnn_biases)[0])
+    return float(dnn_model.predict(df_trans, verbose=0)[0, 0])
+
+
 def load_all_models():
-    global models, dnn_model, dnn_pre, test_samples
+    global models, dnn_model, dnn_weights, dnn_biases, dnn_runtime, dnn_pre, test_samples
     for name in ["NB", "DT", "RF", "SVM", "LR"]:
         p = MODELS_DIR / f"{name}.joblib"
         if p.exists():
@@ -122,16 +144,27 @@ def load_all_models():
             except Exception as e:
                 logger.error(f"Failed to load {p}: {e}")
 
-    # Check for DNN
+    # Load DNN (prefer zero-TensorFlow .npz weights so serverless & lightweight runtimes serve all 6 models)
+    dnn_weights_path = MODELS_DIR / "DNN_weights.npz"
     dnn_path = MODELS_DIR / "DNN.keras"
     dnn_pre_path = MODELS_DIR / "DNN_pre.joblib"
-    if dnn_path.exists() and dnn_pre_path.exists():
+    if dnn_pre_path.exists():
         try:
-            import tensorflow as tf
-            dnn_model = tf.keras.models.load_model(dnn_path)
-            dnn_pre = joblib.load(dnn_pre_path)
-        except Exception:
+            if dnn_weights_path.exists():
+                dnn_weights, dnn_biases, dnn_source = load_dnn_weights(dnn_weights_path)
+                dnn_pre = joblib.load(dnn_pre_path)
+                dnn_runtime = f"numpy ({dnn_source})"
+            elif dnn_path.exists():
+                import tensorflow as tf
+                dnn_model = tf.keras.models.load_model(dnn_path)
+                dnn_pre = joblib.load(dnn_pre_path)
+                dnn_runtime = "keras"
+        except Exception as e:
+            logger.error(f"Failed to load DNN: {e}")
             dnn_model = None
+            dnn_weights = None
+            dnn_biases = None
+            dnn_runtime = None
             dnn_pre = None
 
     samples_path = MODELS_DIR / "test_samples.json"
@@ -153,7 +186,7 @@ if SCHEMA_STATS_PATH.exists():
     except Exception as e:
         logger.warning(f"Could not read schema_stats.json: {e}")
 else:
-    logger.warning("schema_stats.json not found in models/. Run 'python api/train_models.py --skip-dnn' to generate it.")
+    logger.warning("schema_stats.json not found in models/. Run 'python api/train_models.py' to generate it.")
 
 chol_zero_count = schema_stats.get("chol_zero_count", 172)
 chol_zero_disease_rate = schema_stats.get("chol_zero_disease_rate_pct", 88.4)
@@ -179,10 +212,15 @@ def get_service_info():
 
 @app.get("/api/health")
 def get_health():
+    loaded = list(models.keys())
+    dnn_ready = _is_dnn_ready()
+    if dnn_ready:
+        loaded.append("DNN")
     return {
         "status": "healthy",
-        "models_loaded": list(models.keys()),
-        "dnn_available": dnn_model is not None,
+        "models_loaded": loaded,
+        "dnn_available": dnn_ready,
+        "dnn_runtime": dnn_runtime,
         "test_samples_count": len(test_samples),
         "seed": 42,
         "sklearn_version": sklearn.__version__
@@ -377,14 +415,14 @@ def predict_heart_disease(patient: PatientInput):
             predictions[name] = None
             probabilities[name] = None
 
-    if dnn_model is not None and dnn_pre is not None:
+    if _is_dnn_ready():
         try:
-            df_trans = dnn_pre.transform(df).astype("float32")
-            proba_dnn = float(dnn_model.predict(df_trans, verbose=0)[0, 0])
+            proba_dnn = _predict_dnn_probability(df)
             pred_dnn = 1 if proba_dnn >= 0.5 else 0
             predictions["DNN"] = pred_dnn
             probabilities["DNN"] = round(proba_dnn, 4)
-        except Exception:
+        except Exception as e:
+            logger.error(f"DNN prediction failed: {e}")
             predictions["DNN"] = None
             probabilities["DNN"] = None
     else:

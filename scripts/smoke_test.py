@@ -16,12 +16,14 @@ import joblib
 
 _HERE = Path(__file__).resolve().parent
 PROJECT_ROOT = _HERE.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+from api.dnn_mlp import load_dnn_weights, predict_dnn
 DATA_PATH = PROJECT_ROOT / "heart.csv"
 RAW_PATH = PROJECT_ROOT / "results_heart" / "raw.csv"
 MODELS_DIR = PROJECT_ROOT / "api" / "models"
 
 def verify_seed42_models():
-    print("[1/3] Verifying sklearn models against results_heart/raw.csv seed 42...")
+    print("[1/3] Verifying all 6 seed-42 models against results_heart/raw.csv seed 42...")
     df = pd.read_csv(DATA_PATH).dropna().drop_duplicates().reset_index(drop=True)
     X = df.drop(columns="HeartDisease")
     y = df["HeartDisease"].values
@@ -41,6 +43,19 @@ def verify_seed42_models():
         diff = abs(acc - target)
         print(f"  ✓ {name}: actual={acc:.6f}, target={target:.6f}, diff={diff:.6f}")
         assert diff < 1e-4, f"Accuracy mismatch for {name}: {acc} vs {target}"
+
+    dnn_weights_path = MODELS_DIR / "DNN_weights.npz"
+    dnn_pre_path = MODELS_DIR / "DNN_pre.joblib"
+    if not dnn_weights_path.exists() or not dnn_pre_path.exists():
+        raise FileNotFoundError("DNN_weights.npz or DNN_pre.joblib not found. Run api/train_models.py first.")
+    weights, biases, source = load_dnn_weights(dnn_weights_path)
+    pre_dnn = joblib.load(dnn_pre_path)
+    proba_dnn = predict_dnn(pre_dnn.transform(Xte), weights, biases)
+    acc_dnn = accuracy_score(yte, (proba_dnn >= 0.5).astype(int))
+    target_dnn = seed42_targets["DNN"]
+    diff_dnn = abs(acc_dnn - target_dnn)
+    print(f"  ✓ DNN ({source}): actual={acc_dnn:.6f}, target={target_dnn:.6f}, diff={diff_dnn:.6f}")
+    assert diff_dnn <= 0.015, f"Accuracy mismatch for DNN: {acc_dnn} vs {target_dnn}"
 
 def test_api_endpoints():
     print("[2/3] Starting uvicorn server for API endpoint testing...")
@@ -85,8 +100,9 @@ def test_api_endpoints():
             health = json.loads(resp.read().decode())
             assert health.get("status") == "healthy"
             assert "sklearn_version" in health
-            assert len(health.get("models_loaded", [])) >= 5
-            print(f"  ✓ GET /api/health passed: sklearn={health.get('sklearn_version')}, models={health.get('models_loaded')}")
+            assert health.get("dnn_available") is True, f"Expected dnn_available=True, got {health}"
+            assert len(health.get("models_loaded", [])) == 6, f"Expected 6 models loaded, got {health}"
+            print(f"  ✓ GET /api/health passed: sklearn={health.get('sklearn_version')}, models={health.get('models_loaded')}, dnn_runtime={health.get('dnn_runtime')}")
 
         # Test GET /api/schema
         with urllib.request.urlopen(f"{base_url}/api/schema", timeout=5) as resp:
@@ -136,6 +152,9 @@ def test_api_endpoints():
             assert 0.0 <= pred_data["ensemble"]["probability"] <= 1.0
             assert "models" in pred_data
             assert pred_data["models"]["SVM"]["probability"] is not None
+            assert pred_data["models"]["DNN"]["available"] is True
+            assert pred_data["models"]["DNN"]["probability"] is not None
+            assert pred_data["ensemble"]["total_models"] == 6
             print(f"  ✓ POST /api/predict passed: ensemble_prob={pred_data['ensemble']['probability']:.4f}, agreement={pred_data['ensemble']['agreement']}")
 
     finally:

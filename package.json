@@ -4,7 +4,7 @@
   "scripts": {
     "dev": "python scripts/dev.py",
     "api": "python scripts/dev.py --api-only",
-    "frontend": "npm --prefix frontend run dev",
+    "frontend": "npm --prefix frontend run dev:vite",
     "build": "npm --prefix frontend run build",
     "lint": "npm --prefix frontend run lint",
     "smoke": "python scripts/smoke_test.py"

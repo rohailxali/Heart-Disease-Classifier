@@ -75,34 +75,29 @@ To run or refresh the data pipeline from scratch:
 
 ---
 
-### 3. Running the Frontend Dashboard
+### 3. Running Locally (Frontend + Live Prediction API)
 
-From the `frontend/` directory:
+From the **repository root** (or from `frontend/`):
 ```bash
-cd frontend
 npm run dev
 ```
-Open **`http://localhost:5173`** in your browser. The dashboard is fully functional from static JSON.
+This auto-detects the working Python environment, ensures all 6 models exist in `api/models/`, starts FastAPI on `http://127.0.0.1:8000`, and starts Vite on **`http://localhost:5173`** (proxying `/api` automatically). To run only the Vite dev server without starting the backend, use `npm run frontend` from the root (or `npm run dev:vite` in `frontend/`).
 
 ---
 
-### 4. Running the Live Prediction API
+### 4. Training / Starting the Prediction API Separately
 
-The API requires models to be trained and serialized to `api/models/` first:
-
-1. **Train Seed-42 API Models:**
+1. **Train All 6 Seed-42 API Models (uses lightweight NumPy DNN if TensorFlow is absent):**
    ```bash
-   python api/train_models.py --skip-dnn
+   python api/train_models.py
    ```
-   *Trains the 5 scikit-learn models (NB, DT, RF, SVM, LR) on the seed-42 split, validates their test accuracy against `results_heart/raw.csv`, and saves held-out test samples.*
+   *Trains NB, DT, RF, SVM, LR, and the 64-32-16 DNN on the seed-42 split, validates accuracy against `results_heart/raw.csv`, and saves held-out test samples.*
 
-2. **Start the FastAPI Server:**
+2. **Start Only the FastAPI Server:**
    ```bash
    python -m uvicorn api.main:app --host 127.0.0.1 --port 8000 --reload
    ```
-   *Or from `frontend/`: `npm run api`.*
-
-The Vite development server automatically proxies `/api` requests to `http://127.0.0.1:8000`.
+   *Or `npm run api`.*
 
 ---
 
@@ -133,7 +128,7 @@ The repository includes a ready-to-use Render Blueprint (`render.yaml`):
 3. Render automatically:
    - Installs `requirements-api.txt`.
    - Builds the frontend via `npm run build`.
-   - Trains the seed-42 inference models via `python api/train_models.py --skip-dnn`.
+   - Trains the seed-42 inference models via `python api/train_models.py`.
    - Starts Uvicorn serving both the FastAPI endpoints and the static frontend from a single web service (`SERVE_FRONTEND=1`).
 
 ---
@@ -187,8 +182,9 @@ ml-lab-project/
 ├── figs/                       Matplotlib summary figures
 ├── api/                        FastAPI service
 │   ├── main.py                 API endpoints & CORS configuration
-│   ├── train_models.py         Seed-42 model trainer (--skip-dnn, --strict)
-│   └── models/                 Serialized .joblib models & test samples
+│   ├── dnn_mlp.py              Pure-NumPy 64-32-16 DNN training & inference
+│   ├── train_models.py         Seed-42 model trainer (--numpy-dnn, --skip-dnn, --strict)
+│   └── models/                 Serialized models, DNN weights, schema stats & samples
 ├── scripts/
 │   └── smoke_test.py           Automated end-to-end verification script
 ├── tools/

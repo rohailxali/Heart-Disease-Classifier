@@ -18,8 +18,23 @@ from sklearn.tree import DecisionTreeClassifier
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.svm import SVC
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score
+from sklearn.metrics import accuracy_score, roc_auc_score
 import joblib
+
+try:
+    from .dnn_mlp import (
+        extract_keras_weights,
+        predict_dnn,
+        save_dnn_weights,
+        train_numpy_dnn,
+    )
+except ImportError:
+    from dnn_mlp import (
+        extract_keras_weights,
+        predict_dnn,
+        save_dnn_weights,
+        train_numpy_dnn,
+    )
 
 _HERE = Path(__file__).resolve().parent
 PROJECT_ROOT = _HERE.parent
@@ -39,7 +54,8 @@ def make_pre():
 
 def main():
     parser = argparse.ArgumentParser(description="Train and save seed-42 models for the API.")
-    parser.add_argument("--skip-dnn", action="store_true", help="Skip TensorFlow DNN model training.")
+    parser.add_argument("--skip-dnn", action="store_true", help="Skip DNN model training completely.")
+    parser.add_argument("--numpy-dnn", action="store_true", help="Use pure-NumPy 64-32-16 DNN trainer without importing TensorFlow.")
     parser.add_argument("--strict", action="store_true", help="Raise assertion error on accuracy mismatch with raw.csv.")
     args = parser.parse_args()
 
@@ -104,41 +120,59 @@ def main():
 
     # 6. DNN: batch 32, lr 0.001, 20 epochs
     dnn_available = False
+    dnn_type = "unavailable"
     acc_dnn = None
+    auc_dnn = None
     if args.skip_dnn:
-        print("--skip-dnn specified: skipping TensorFlow DNN training.")
+        print("--skip-dnn specified: skipping DNN training.")
     else:
-        try:
-            import tensorflow as tf
-            print(f"TensorFlow {tf.__version__} available. Building DNN...")
-            pre_dnn = make_pre().fit(Xtr)
-            Xtr_ = pre_dnn.transform(Xtr).astype("float32")
-            Xte_ = pre_dnn.transform(Xte).astype("float32")
+        pre_dnn = make_pre().fit(Xtr)
+        Xtr_ = pre_dnn.transform(Xtr).astype("float32")
+        Xte_ = pre_dnn.transform(Xte).astype("float32")
 
-            tf.keras.utils.set_random_seed(42)
-            dnn = tf.keras.Sequential([
-                tf.keras.layers.Input(shape=(Xtr_.shape[1],)),
-                tf.keras.layers.Dense(64, activation="relu"),
-                tf.keras.layers.Dense(32, activation="relu"),
-                tf.keras.layers.Dense(16, activation="relu"),
-                tf.keras.layers.Dense(1, activation="sigmoid")
-            ])
-            dnn.compile(optimizer=tf.keras.optimizers.Adam(0.001), loss="binary_crossentropy", metrics=["accuracy"])
-            dnn.fit(Xtr_, ytr, batch_size=32, epochs=20, verbose=0)
-            proba_dnn = dnn.predict(Xte_, verbose=0).ravel()
-            acc_dnn = accuracy_score(yte, (proba_dnn >= 0.5).astype(int))
-            print(f"DNN accuracy: {acc_dnn:.6f} (target: {seed42_raw['DNN']:.6f})")
-            if abs(acc_dnn - seed42_raw['DNN']) > 0.015:
-                msg = f"Warning: DNN accuracy diff large: {acc_dnn} vs {seed42_raw['DNN']}"
-                print(msg)
-                if args.strict:
-                    raise AssertionError(msg)
-            dnn.save(MODELS_DIR / "DNN.keras")
-            joblib.dump(pre_dnn, MODELS_DIR / "DNN_pre.joblib")
-            dnn_available = True
-        except Exception as e:
-            print(f"Notice: DNN could not be trained or saved ({e}). Skipping DNN.")
-            dnn_available = False
+        proba_dnn = None
+        if not args.numpy_dnn:
+            try:
+                import tensorflow as tf
+                print(f"TensorFlow {tf.__version__} available. Building Keras DNN...")
+                tf.keras.utils.set_random_seed(42)
+                dnn = tf.keras.Sequential([
+                    tf.keras.layers.Input(shape=(Xtr_.shape[1],)),
+                    tf.keras.layers.Dense(64, activation="relu"),
+                    tf.keras.layers.Dense(32, activation="relu"),
+                    tf.keras.layers.Dense(16, activation="relu"),
+                    tf.keras.layers.Dense(1, activation="sigmoid")
+                ])
+                dnn.compile(optimizer=tf.keras.optimizers.Adam(0.001), loss="binary_crossentropy", metrics=["accuracy"])
+                dnn.fit(Xtr_, ytr, batch_size=32, epochs=20, verbose=0)
+                proba_dnn = dnn.predict(Xte_, verbose=0).ravel()
+                dnn.save(MODELS_DIR / "DNN.keras")
+                weights, biases = extract_keras_weights(dnn)
+                save_dnn_weights(MODELS_DIR / "DNN_weights.npz", weights, biases, source="keras")
+                dnn_type = "keras"
+            except ImportError:
+                print("TensorFlow not installed; using pure-NumPy 64-32-16 ReLU+Sigmoid DNN fallback.")
+            except Exception as e:
+                print(f"Notice: Keras DNN failed ({e}); falling back to pure-NumPy 64-32-16 DNN.")
+
+        if proba_dnn is None:
+            weights, biases = train_numpy_dnn(
+                Xtr_, ytr, hidden_dims=(64, 32, 16), lr=0.001, batch_size=32, epochs=20, seed=42
+            )
+            proba_dnn = predict_dnn(Xte_, weights, biases)
+            save_dnn_weights(MODELS_DIR / "DNN_weights.npz", weights, biases, source="numpy")
+            dnn_type = "numpy-mlp"
+
+        acc_dnn = accuracy_score(yte, (proba_dnn >= 0.5).astype(int))
+        auc_dnn = roc_auc_score(yte, proba_dnn)
+        print(f"DNN ({dnn_type}) accuracy: {acc_dnn:.6f} (target: {seed42_raw['DNN']:.6f}), AUC: {auc_dnn:.6f}")
+        if abs(acc_dnn - seed42_raw['DNN']) > 0.015:
+            msg = f"Warning: DNN accuracy diff large: {acc_dnn} vs {seed42_raw['DNN']}"
+            print(msg)
+            if args.strict:
+                raise AssertionError(msg)
+        joblib.dump(pre_dnn, MODELS_DIR / "DNN_pre.joblib")
+        dnn_available = True
 
     # Save metadata about trained models
     metadata = {
@@ -149,7 +183,12 @@ def main():
             "RF": {"type": "sklearn", "accuracy": float(acc_rf)},
             "SVM": {"type": "sklearn", "accuracy": float(acc_svm)},
             "LR": {"type": "sklearn", "accuracy": float(acc_lr)},
-            "DNN": {"type": "keras" if dnn_available else "unavailable", "accuracy": float(acc_dnn) if dnn_available and acc_dnn is not None else None, "available": dnn_available}
+            "DNN": {
+                "type": dnn_type,
+                "accuracy": float(acc_dnn) if dnn_available and acc_dnn is not None else None,
+                "auc": float(auc_dnn) if dnn_available and auc_dnn is not None else None,
+                "available": dnn_available,
+            }
         }
     }
     with open(MODELS_DIR / "metadata.json", "w") as f:

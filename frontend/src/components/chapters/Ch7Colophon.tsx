@@ -22,9 +22,9 @@ pip install -r requirements.txt
 python improve_heart.py
 python export_results.py
 
-# 3. Train inference models & start notebook + API
-python api/train_models.py --skip-dnn
-cd frontend; npm install; npm run dev`,
+# 3. Train all 6 inference models (incl. NumPy DNN) & start notebook + API
+python api/train_models.py
+npm run dev`,
   unix: `# 1. Activate environment & install pinned packages
 python3 -m venv .venv
 source .venv/bin/activate
@@ -34,9 +34,9 @@ pip install -r requirements.txt
 python improve_heart.py
 python export_results.py
 
-# 3. Train inference models & start notebook + API
-python api/train_models.py --skip-dnn
-cd frontend && npm install && npm run dev`,
+# 3. Train all 6 inference models (incl. NumPy DNN) & start notebook + API
+python api/train_models.py
+npm run dev`,
 }
 
 export function Ch7Colophon({ meta, assumptions }: Ch7Props) {

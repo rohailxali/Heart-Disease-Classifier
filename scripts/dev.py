@@ -17,12 +17,19 @@ MODELS_DIR = PROJECT_ROOT / "api" / "models"
 
 
 def _has_api_deps(python_exe: str) -> bool:
+    check_code = (
+        "import importlib.metadata, importlib.util, sys; "
+        "pkgs = [('fastapi','fastapi'),('uvicorn','uvicorn'),('pandas','pandas'),"
+        "('numpy','numpy'),('scikit-learn','sklearn'),('joblib','joblib')]; "
+        "ok = all(importlib.util.find_spec(m) is not None and bool(importlib.metadata.version(p)) for p, m in pkgs); "
+        "sys.exit(0 if ok else 1)"
+    )
     try:
         res = subprocess.run(
-            [python_exe, "-c", "import fastapi, uvicorn, pandas, numpy, sklearn, joblib"],
+            [python_exe, "-c", check_code],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=10,
+            timeout=20,
         )
         return res.returncode == 0
     except Exception:
@@ -72,14 +79,23 @@ def find_working_python() -> str:
 
 
 def ensure_models(python_exe: str) -> None:
-    required = ["NB.joblib", "DT.joblib", "RF.joblib", "SVM.joblib", "LR.joblib", "schema_stats.json"]
+    required = [
+        "NB.joblib",
+        "DT.joblib",
+        "RF.joblib",
+        "SVM.joblib",
+        "LR.joblib",
+        "DNN_weights.npz",
+        "DNN_pre.joblib",
+        "schema_stats.json",
+    ]
     if all((MODELS_DIR / f).exists() for f in required):
         return
     print("Missing trained model artifacts in api/models/. Training seed-42 models now...")
-    subprocess.check_call([python_exe, str(PROJECT_ROOT / "api" / "train_models.py"), "--skip-dnn"], cwd=str(PROJECT_ROOT))
+    subprocess.check_call([python_exe, str(PROJECT_ROOT / "api" / "train_models.py")], cwd=str(PROJECT_ROOT))
 
 
-def wait_for_health(url: str = "http://127.0.0.1:8000/api/health", timeout: float = 25.0) -> bool:
+def wait_for_health(url: str = "http://127.0.0.1:8000/api/health", timeout: float = 45.0) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
@@ -102,12 +118,27 @@ def main() -> int:
 
     env = os.environ.copy()
     env["PYTHONPATH"] = str(PROJECT_ROOT)
+    env["PYTHONUNBUFFERED"] = "1"
+    npm_cmd = "npm.cmd" if sys.platform == "win32" else "npm"
 
-    api_cmd = [py_exe, "-m", "uvicorn", "api.main:app", "--host", "127.0.0.1", "--port", "8000", "--reload"]
+    if wait_for_health(timeout=1.0):
+        if args.api_only:
+            print("API is already healthy at http://127.0.0.1:8000/api/health")
+            return 0
+        if not (FRONTEND_DIR / "node_modules").exists():
+            print("Installing frontend dependencies...")
+            subprocess.check_call([npm_cmd, "install"], cwd=str(FRONTEND_DIR))
+        print("Reusing already-running FastAPI backend at http://127.0.0.1:8000/api/health")
+        return subprocess.call([npm_cmd, "run", "dev:vite"], cwd=str(FRONTEND_DIR))
+
+    api_cmd = [
+        py_exe, "-m", "uvicorn", "api.main:app",
+        "--host", "127.0.0.1", "--port", "8000",
+        "--reload", "--reload-dir", "api",
+    ]
     if args.api_only:
         return subprocess.call(api_cmd, cwd=str(PROJECT_ROOT), env=env)
 
-    npm_cmd = "npm.cmd" if sys.platform == "win32" else "npm"
     if not (FRONTEND_DIR / "node_modules").exists():
         print("Installing frontend dependencies...")
         subprocess.check_call([npm_cmd, "install"], cwd=str(FRONTEND_DIR))
@@ -123,7 +154,7 @@ def main() -> int:
             print("Warning: API health check timed out; Vite will still start and retry.")
 
         print("Starting Vite frontend on http://localhost:5173 ...")
-        vite_proc = subprocess.Popen([npm_cmd, "run", "dev"], cwd=str(FRONTEND_DIR))
+        vite_proc = subprocess.Popen([npm_cmd, "run", "dev:vite"], cwd=str(FRONTEND_DIR))
 
         while True:
             if api_proc.poll() is not None:

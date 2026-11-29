@@ -13,6 +13,13 @@ export class ApiError extends Error {
   }
 }
 
+function isLocalHost(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+  );
+}
+
 /**
  * Fetch wrapper with configurable timeout (defaults to 15 seconds for cold starts).
  */
@@ -31,6 +38,7 @@ export async function fetchWithTimeout(
         : `${API_BASE}${url.startsWith('/') ? '' : '/'}${url}`;
 
     const response = await fetch(fullUrl, {
+      redirect: 'manual',
       ...options,
       signal: controller.signal,
     });
@@ -39,7 +47,9 @@ export async function fetchWithTimeout(
     if (err instanceof Error && err.name === 'AbortError') {
       throw new ApiError(`Request timed out after ${timeoutMs / 1000}s`, 408);
     }
-    const target = API_BASE || 'local proxy (/api -> 127.0.0.1:8000)';
+    const target =
+      API_BASE ||
+      (isLocalHost() ? 'local proxy (/api -> 127.0.0.1:8000)' : 'same-origin /api proxy');
     throw new ApiError(`Cannot reach API at ${target} (server offline or CORS blocked).`);
   } finally {
     clearTimeout(timeoutId);
@@ -47,12 +57,21 @@ export async function fetchWithTimeout(
 }
 
 async function parseJsonResponse<T>(res: Response, endpoint: string): Promise<T> {
+  if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+    throw new ApiError(
+      isLocalHost()
+        ? `API proxy redirected on ${endpoint} (status ${res.status || 302}). Check Vite proxy target http://127.0.0.1:8000.`
+        : `API blocked by Vercel Deployment Protection (SSO redirect on ${endpoint}). Disable Vercel Authentication on the API project in Vercel Settings -> Deployment Protection, or point frontend/vercel.json (or VITE_API_BASE) to its unprotected production domain.`,
+      res.status || 302,
+    );
+  }
+
   const contentType = res.headers.get('content-type') || '';
 
   if (contentType.includes('text/html')) {
     if (!API_BASE) {
       throw new ApiError(
-        `API not configured: ${endpoint} returned HTML instead of JSON. On Vercel, set VITE_API_BASE on the frontend project and redeploy; locally, start FastAPI on port 8000.`,
+        `API not configured: ${endpoint} returned HTML instead of JSON. On Vercel, configure frontend/vercel.json rewrite or set VITE_API_BASE and redeploy; locally, run \`npm run dev\`.`,
         res.status,
       );
     }
@@ -64,8 +83,12 @@ async function parseJsonResponse<T>(res: Response, endpoint: string): Promise<T>
 
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({} as Record<string, string>));
+    const localHint =
+      isLocalHost() && !API_BASE && res.status >= 502
+        ? ' — start FastAPI locally by running `npm run dev` (from repo root or frontend/).'
+        : '';
     throw new ApiError(
-      errorData.detail || `Request to ${endpoint} failed with status ${res.status}`,
+      (errorData.detail || `Request to ${endpoint} failed with status ${res.status}`) + localHint,
       res.status,
     );
   }
@@ -81,6 +104,7 @@ export interface ApiHealthResponse {
   status: string;
   models_loaded: string[];
   dnn_available: boolean;
+  dnn_runtime?: string | null;
   test_samples_count: number;
   seed: number;
   sklearn_version?: string;

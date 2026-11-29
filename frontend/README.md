@@ -18,7 +18,8 @@ An editorial scientific notebook and interactive workbench presenting the empiri
 
 ```bash
 npm install
-npm run dev      # Dev server at http://localhost:5173 (proxies /api -> :8000)
+npm run dev      # Starts FastAPI (:8000) + Vite (:5173) together
+npm run dev:vite # Vite dev server only at http://localhost:5173 (proxies /api -> :8000)
 npm run build    # Typecheck + production bundle in dist/
 npm run lint     # Run oxlint across TypeScript/TSX sources
 npm run api      # Start companion FastAPI server (requires trained models in api/models/)

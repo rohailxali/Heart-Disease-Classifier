@@ -274,7 +274,7 @@ export default function Predict() {
             Patient Consultation &amp; Zero-Artifact Probe
           </h1>
           <p className="text-sm text-muted mt-2 max-w-2xl leading-relaxed">
-            Inspect how five Seed-42 classifiers score a patient record along a calibrated 0–1 axis—and watch faint hollow ghost circles reveal where every model jumps if Serum Cholesterol were sent as 0 mg/dl.
+            Inspect how {apiHealth?.dnn_available === false ? 'five' : 'six'} Seed-42 classifiers score a patient record along a calibrated 0–1 axis—and watch faint hollow ghost circles reveal where every model jumps if Serum Cholesterol were sent as 0 mg/dl.
           </p>
         </header>
 
@@ -290,7 +290,7 @@ export default function Predict() {
               <div className="text-muted mt-0.5">
                 {wakingUp
                   ? 'Polling /api/health every 3 seconds; cold starts can take 10–30s.'
-                  : 'Run `npm run dev` from the repository root (or `npm run api` + `npm run dev` in `frontend/`), or wake a cold remote container.'}
+                  : 'Locally, run `npm run dev` (starts FastAPI + Vite together). In production, ensure the API deployment is publicly reachable.'}
               </div>
               {healthError && (
                 <div className="font-mono text-[11px] text-oxblood mt-1.5 break-all">
@@ -680,7 +680,7 @@ export default function Predict() {
                               {m}
                             </text>
                             <text x={8} y={4} className="font-mono text-[10px] fill-muted italic">
-                              not served (TF absent)
+                              model unavailable
                             </text>
                           </g>
                         )

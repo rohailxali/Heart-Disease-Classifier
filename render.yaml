@@ -3,7 +3,7 @@ services:
     name: heart-disease-replication
     runtime: python
     plan: free
-    buildCommand: pip install -r requirements-api.txt && cd frontend && npm install && npm run build && cd .. && python api/train_models.py --skip-dnn
+    buildCommand: pip install -r requirements-api.txt && cd frontend && npm install && npm run build && cd .. && python api/train_models.py
     startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
     envVars:
       - key: PYTHON_VERSION

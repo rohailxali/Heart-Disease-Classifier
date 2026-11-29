@@ -32,8 +32,8 @@ COPY results_variants/ ./results_variants/
 # Copy compiled frontend from Stage 1
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
-# Train seed-42 models for live inference (skips heavyweight TensorFlow)
-RUN python api/train_models.py --skip-dnn
+# Train seed-42 models for live inference (uses lightweight NumPy DNN if TF is absent)
+RUN python api/train_models.py
 
 # Configure environment to serve frontend static files through FastAPI
 ENV SERVE_FRONTEND=1

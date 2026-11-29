@@ -22,9 +22,10 @@
       "accuracy": 0.8913043478260869
     },
     "DNN": {
-      "type": "unavailable",
-      "accuracy": null,
-      "available": false
+      "type": "numpy-mlp",
+      "accuracy": 0.8858695652173914,
+      "auc": 0.9360353897656624,
+      "available": true
     }
   }
 }
