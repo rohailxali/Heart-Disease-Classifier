@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://heart-disease-classifier-git-master-rohailxalis-projects.vercel.app/api/:path*"
+      "destination": "https://heart-disease-classifier-alpha.vercel.app/api/:path*"
     },
     {
       "source": "/(.*)",
